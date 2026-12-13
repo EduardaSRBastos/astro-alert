@@ -23,7 +23,7 @@
 ## Features
 
 * **Automatic Astronomical Updates**: Posts daily updates about moon phases, full moons, upcoming eclipses, and meteor showers directly to your Discord channel.
-* **Event Alerts**: Sends smart alerts when a celestial event (like a full moon, eclipse, or meteor shower peak) is 12 hours or 2 hours away.
+* **Event Alerts**: Sends smart alerts when a celestial event (like a full moon, eclipse, or meteor shower) is 1 day or 12 hours away.
 * **Eclipse Tracking**: Calculates upcoming solar and lunar eclipses based on your configured or detected location.
 * **Meteor Shower Tracking**: Provides information on upcoming meteor showers, including peak dates, visibility conditions, and estimated meteors per hour.
 * **Slash Commands**: Includes `/nextmoonphase`, `/nextfullmoon`, `/upcomingmoonphases`, `/nexteclipses`, and `/nextmeteors` for quick event info.
@@ -66,7 +66,7 @@
    ```
 
 5. **Automate with GitHub Actions**
-   The bot runs automatically every 12 hours for 5 minutes (configurable).
+   The bot runs automatically every day for 5 minutes (configurable).
    Edit `.github/workflows/astro-alerts.yml` to adjust the schedule or runtime.
 
 <br>
