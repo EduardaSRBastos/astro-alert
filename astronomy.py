@@ -1,4 +1,4 @@
-from datetime import datetime, UTC
+from datetime import datetime, timedelta, UTC
 from skyfield.api import load, Topos
 from skyfield import almanac, eclipselib
 import numpy as np
@@ -56,6 +56,7 @@ METEOR_SHOWERS = [
     }
 ]
 
+
 def calculate_meteor_visibility(shower, hemisphere, moon_illum):
     visibility = 100
     if shower["hemisphere"] != "Both" and shower["hemisphere"] != hemisphere:
@@ -68,41 +69,52 @@ def calculate_meteor_visibility(shower, hemisphere, moon_illum):
         visibility -= 15
     return max(0, min(visibility, 100))
 
-@lru_cache(maxsize=32)
-def get_next_moon_phase(today=datetime.today().date()):
-    phase_function = almanac.moon_phases(eph)
-    mt0 = ts.utc(today.year, today.month, today.day)
-    mt1 = ts.utc(today.year, today.month, today.day + 30)
-    times, phases = almanac.find_discrete(mt0, mt1, phase_function)
-    phase_names = {0: "New Moon", 1: "First Quarter", 2: "Full Moon", 3: "Last Quarter"}
-    return phase_names[phases[0]], times[0].utc_datetime()
 
-@lru_cache(maxsize=32)
-def get_next_full_moon(today=datetime.today().date()):
+def _utc_window_30_days(today_date):
+    start_dt = datetime(today_date.year, today_date.month, today_date.day, 0, 0, 0, tzinfo=UTC)
+    end_dt = start_dt + timedelta(days=30)
+    t0 = ts.utc(start_dt.year, start_dt.month, start_dt.day, 0, 0, 0)
+    t1 = ts.utc(end_dt.year, end_dt.month, end_dt.day, 0, 0, 0)
+    return t0, t1
+
+
+@lru_cache(maxsize=64)
+def _cached_moon_phases_30d(today_date):
     phase_function = almanac.moon_phases(eph)
-    mt0 = ts.utc(today.year, today.month, today.day)
-    mt1 = ts.utc(today.year, today.month, today.day + 30)
-    times, phases = almanac.find_discrete(mt0, mt1, phase_function)
-    for t, p in zip(times, phases):
-        if p == 2:
-            return t.utc_datetime()
+    t0, t1 = _utc_window_30_days(today_date)
+    times, phases = almanac.find_discrete(t0, t1, phase_function)
+    phase_names = {0: "New Moon", 1: "First Quarter", 2: "Full Moon", 3: "Last Quarter"}
+    return tuple((phase_names[int(p)], t.utc_datetime()) for t, p in zip(times, phases))
+
+
+def get_next_moon_phase():
+    today = datetime.now(UTC).date()
+    phases = _cached_moon_phases_30d(today)
+    if not phases:
+        return None, None
+    return phases[0]
+
+
+def get_next_full_moon():
+    today = datetime.now(UTC).date()
+    phases = _cached_moon_phases_30d(today)
+    for phase_name, when in phases:
+        if phase_name == "Full Moon":
+            return when
     return None
 
-@lru_cache(maxsize=32)
-def get_upcoming_moon_phases(today=datetime.today().date()):
-    phase_function = almanac.moon_phases(eph)
-    mt0 = ts.utc(today.year, today.month, today.day)
-    mt1 = ts.utc(today.year, today.month, today.day + 30)
-    times, phases = almanac.find_discrete(mt0, mt1, phase_function)
-    phase_names = {0: "New Moon", 1: "First Quarter", 2: "Full Moon", 3: "Last Quarter"}
-    return [(phase_names[p], t.utc_datetime()) for t, p in zip(times, phases)]
 
-@lru_cache(maxsize=32)
-def get_next_eclipses(lat=0, lon=0, today=datetime.today().date()):
+def get_upcoming_moon_phases():
+    today = datetime.now(UTC).date()
+    return list(_cached_moon_phases_30d(today))
+
+
+@lru_cache(maxsize=64)
+def _cached_next_eclipses(lat, lon, today_date):
     observer = earth + Topos(latitude_degrees=lat, longitude_degrees=lon)
 
-    et0 = ts.utc(today.year, today.month, today.day)
-    et1 = ts.utc(today.year + 5, 12, 31)
+    et0 = ts.utc(today_date.year, today_date.month, today_date.day)
+    et1 = ts.utc(today_date.year + 5, 12, 31)
 
     t_lunar, y_lunar, _ = eclipselib.lunar_eclipses(et0, et1, eph)
     next_lunar_time, lunar_type = None, None
@@ -115,7 +127,7 @@ def get_next_eclipses(lat=0, lon=0, today=datetime.today().date()):
         break
 
     total_minutes = int((et1.utc_datetime() - et0.utc_datetime()).total_seconds() / 60)
-    times_sun = ts.utc(today.year, today.month, today.day, 0, np.arange(0, total_minutes, 10))
+    times_sun = ts.utc(today_date.year, today_date.month, today_date.day, 0, np.arange(0, total_minutes, 10))
     sun_app = observer.at(times_sun).observe(sun).apparent()
     moon_app = observer.at(times_sun).observe(moon).apparent()
 
@@ -136,22 +148,54 @@ def get_next_eclipses(lat=0, lon=0, today=datetime.today().date()):
 
     return (solar_type, next_solar_time), (lunar_type, next_lunar_time)
 
-def get_next_meteor_shower():
+
+def get_next_eclipses(lat=0, lon=0):
     today = datetime.now(UTC).date()
+    return _cached_next_eclipses(lat, lon, today)
+
+
+def _shower_cycle_around(shower, ref_dt):
+    """Devolve (start, peak, end) em UTC para o ciclo mais próximo de ref_dt."""
+    year = ref_dt.year
+    start = datetime(year, *shower["start"], 0, 0, 0, tzinfo=UTC)
+    peak = datetime(year, *shower["peak"], 0, 0, 0, tzinfo=UTC)
+    end = datetime(year, *shower["end"], 23, 59, 59, tzinfo=UTC)
+
+    # Chuva que atravessa o fim do ano (ex.: start em dez e end/peak em jan)
+    if end < start:
+        if ref_dt.month <= end.month:
+            start = datetime(year - 1, *shower["start"], 0, 0, 0, tzinfo=UTC)
+            if shower["peak"][0] > end.month:
+                peak = datetime(year - 1, *shower["peak"], 0, 0, 0, tzinfo=UTC)
+        else:
+            end = datetime(year + 1, *shower["end"], 23, 59, 59, tzinfo=UTC)
+            if shower["peak"][0] <= end.month:
+                peak = datetime(year + 1, *shower["peak"], 0, 0, 0, tzinfo=UTC)
+
+    # Se o ciclo já terminou há algum tempo, avança para o ano seguinte
+    if end < ref_dt:
+        next_year = year + 1
+        start = datetime(next_year, *shower["start"], 0, 0, 0, tzinfo=UTC)
+        peak = datetime(next_year, *shower["peak"], 0, 0, 0, tzinfo=UTC)
+        end = datetime(next_year, *shower["end"], 23, 59, 59, tzinfo=UTC)
+        if end < start:
+            end = datetime(next_year + 1, *shower["end"], 23, 59, 59, tzinfo=UTC)
+            if shower["peak"][0] <= shower["end"][0]:
+                peak = datetime(next_year + 1, *shower["peak"], 0, 0, 0, tzinfo=UTC)
+
+    return start, peak, end
+
+
+def get_next_meteor_shower():
+    now = datetime.now(UTC)
     candidates = []
 
     for shower in METEOR_SHOWERS:
-        start = datetime(today.year, *shower["start"], tzinfo=UTC)
-        end = datetime(today.year, *shower["end"], tzinfo=UTC)
-        peak = datetime(today.year, *shower["peak"], tzinfo=UTC)
-
-        if end < datetime.now(UTC):
-            start = start.replace(year=today.year + 1)
-            end = end.replace(year=today.year + 1)
-            peak = peak.replace(year=today.year + 1)
-
-        candidates.append((peak, start, end, shower))
+        start, peak, end = _shower_cycle_around(shower, now)
+        # Prioriza chuvas ativas; caso contrário, ordena pelo próximo pico futuro
+        sort_key = peak if peak >= now else end
+        candidates.append((sort_key, peak, start, end, shower))
 
     candidates.sort(key=lambda x: x[0])
-    peak, start, end, shower = candidates[0]
+    _, peak, start, end, shower = candidates[0]
     return shower, start, end, peak
