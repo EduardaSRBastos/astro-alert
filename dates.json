@@ -9,6 +9,8 @@
         "2026-12-30",
         "2027-01-07"
     ],
-    "meteor_alert_12h": null,
-    "meteor_alert_2h": null
+    "meteor_alert_12h": "Geminids_2026-12-04",
+    "meteor_alert_2h": null,
+    "meteor_alert_start": "Geminids_2026-12-04",
+    "meteor_alert_24h": "Geminids_2026-12-04"
 }
